@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Shared or personal inventory organization with role-based member access control.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "UID of workspace owner (immutable)" },
+        "name": { "type": "string", "description": "Business or warehouse name" },
+        "memberUids": { "type": "array", "description": "Bounded list (<=25) of authorized member UIDs" },
+        "memberRoles": { "type": "object", "description": "Map of UID to role (ADMIN, MANAGER, OPERATOR, VIEWER)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["ownerId", "name", "memberUids", "memberRoles", "createdAt", "updatedAt"]
+    },
+    "WorkspaceInvite": {
+      "title": "WorkspaceInvite",
+      "description": "Email-based invitation for role-based workspace onboarding.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "workspaceName": { "type": "string" },
+        "invitedEmail": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "MANAGER", "OPERATOR", "VIEWER"] },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REVOKED"] },
+        "invitedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "workspaceName", "invitedEmail", "role", "status", "invitedByUid", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Member directory entry containing role, status, and display metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "MANAGER", "OPERATOR", "VIEWER"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "workspaceId", "displayName", "email", "role", "status", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory SKU master record with real-time aggregated FIFO quantity and valuation.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "sku": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "unit": { "type": "string" },
+        "reorderLevel": { "type": "integer" },
+        "totalQuantity": { "type": "integer" },
+        "totalValue": { "type": "number" },
+        "latestPurchaseRate": { "type": "number" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "sku", "name", "category", "unit", "reorderLevel", "totalQuantity", "totalValue", "latestPurchaseRate", "createdBy", "memberUids", "createdAt", "updatedAt"]
+    },
+    "StockBatch": {
+      "title": "StockBatch",
+      "description": "Individual purchase batch tracked for strict FIFO consumption by purchase rate and quantity.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "sku": { "type": "string" },
+        "batchCode": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "purchaseRate": { "type": "number" },
+        "initialQty": { "type": "integer" },
+        "remainingQty": { "type": "integer" },
+        "purchaseDateMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "DEPLETED"] },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "productId", "productName", "sku", "batchCode", "supplierName", "purchaseRate", "initialQty", "remainingQty", "purchaseDateMillis", "status", "createdBy", "memberUids", "createdAt", "updatedAt"]
+    },
+    "StockTransaction": {
+      "title": "StockTransaction",
+      "description": "Immutable Stock In / FIFO Stock Out ledger entry with batch-by-batch rate and quantity allocation.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "sku": { "type": "string" },
+        "type": { "type": "string", "enum": ["STOCK_IN", "STOCK_OUT"] },
+        "quantity": { "type": "integer" },
+        "effectiveUnitRate": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "sellingUnitRate": { "type": "number" },
+        "referenceNote": { "type": "string" },
+        "performedByUid": { "type": "string" },
+        "performedByName": { "type": "string" },
+        "batchAllocations": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "productId", "productName", "sku", "type", "quantity", "effectiveUnitRate", "totalCost", "sellingUnitRate", "referenceNote", "performedByUid", "performedByName", "batchAllocations", "memberUids", "createdAt"]
+    },
+    "StockAlert": {
+      "title": "StockAlert",
+      "description": "Real-time low-stock, out-of-stock, and purchase rate spike alert.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "sku": { "type": "string" },
+        "alertType": { "type": "string", "enum": ["OUT_OF_STOCK", "LOW_STOCK", "RATE_SPIKE"] },
+        "severity": { "type": "string", "enum": ["CRITICAL", "WARNING", "INFO"] },
+        "message": { "type": "string" },
+        "currentQty": { "type": "integer" },
+        "reorderLevel": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "RESOLVED"] },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "productId", "productName", "sku", "alertType", "severity", "message", "currentQty", "reorderLevel", "status", "memberUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Workspace root document holding RBAC roles and member UIDs."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/WorkspaceInvite" },
+      "description": "Pending and processed invitations for team access control."
+    },
+    "/workspaces/{workspaceId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Workspace member profiles and assigned RBAC roles."
+    },
+    "/workspaces/{workspaceId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Inventory products catalog with live FIFO stock quantity and valuation."
+    },
+    "/workspaces/{workspaceId}/batches/{batchId}": {
+      "schema": { "$ref": "#/entities/StockBatch" },
+      "description": "FIFO purchase batches ordered chronologically by purchase date."
+    },
+    "/workspaces/{workspaceId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/StockTransaction" },
+      "description": "Immutable FIFO stock movement ledger with per-batch rate allocations."
+    },
+    "/workspaces/{workspaceId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/StockAlert" },
+      "description": "Real-time stock alerts and purchase rate spike notifications."
+    }
+  }
+}

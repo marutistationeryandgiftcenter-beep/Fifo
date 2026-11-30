@@ -1,0 +1,438 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidRole(role) {
+      return role in ['ADMIN', 'MANAGER', 'OPERATOR', 'VIEWER'];
+    }
+
+    function isValidMemberUidsList(uids) {
+      return uids is list &&
+             uids.size() >= 1 &&
+             uids.size() <= 25 &&
+             uids[0] is string;
+    }
+
+    function workspaceDoc(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+    }
+
+    function workspaceExists(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isSignedIn() &&
+             workspaceExists(workspaceId) &&
+             (request.auth.uid in workspaceDoc(workspaceId).memberUids);
+    }
+
+    function workspaceRole(workspaceId) {
+      return workspaceDoc(workspaceId).memberRoles[request.auth.uid];
+    }
+
+    function isWorkspaceAdmin(workspaceId) {
+      return isWorkspaceMember(workspaceId) &&
+             workspaceRole(workspaceId) == 'ADMIN';
+    }
+
+    function isWorkspaceRoleIn(workspaceId, allowedRoles) {
+      return isWorkspaceMember(workspaceId) &&
+             (workspaceRole(workspaceId) in allowedRoles);
+    }
+
+    function sanitizedAuthEmail() {
+      return request.auth.token.email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function invitePathForCaller(workspaceId) {
+      return /databases/$(database)/documents/invites/$(workspaceId + '__' + sanitizedAuthEmail());
+    }
+
+    function hasEmailToken() {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email is string;
+    }
+
+    function hasValidPendingInvite(workspaceId) {
+      return hasEmailToken() &&
+             exists(invitePathForCaller(workspaceId)) &&
+             get(invitePathForCaller(workspaceId)).data.status == 'PENDING' &&
+             get(invitePathForCaller(workspaceId)).data.workspaceId == workspaceId;
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+    function isValidWorkspace(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.memberRoles is map &&
+             data.memberRoles.size() >= 1 &&
+             data.memberRoles.size() <= 25 &&
+             (data.ownerId in data.memberUids) &&
+             data.memberRoles[data.ownerId] == 'ADMIN' &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInvite(data) {
+      return isValidId(data.workspaceId) &&
+             data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 80 &&
+             data.invitedEmail is string && data.invitedEmail.size() >= 3 && data.invitedEmail.size() <= 120 &&
+             isValidRole(data.role) &&
+             data.status in ['PENDING', 'ACCEPTED', 'REVOKED'] &&
+             data.invitedByUid is string && data.invitedByUid.size() >= 1 && data.invitedByUid.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMember(data) {
+      return isValidId(data.uid) &&
+             isValidId(data.workspaceId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             isValidRole(data.role) &&
+             data.status in ['ACTIVE', 'SUSPENDED'] &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProduct(data) {
+      return isValidId(data.workspaceId) &&
+             data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+             data.reorderLevel is int && data.reorderLevel >= 0 && data.reorderLevel <= 10000000 &&
+             data.totalQuantity is int && data.totalQuantity >= 0 && data.totalQuantity <= 100000000 &&
+             data.totalValue is number && data.totalValue >= 0 &&
+             data.latestPurchaseRate is number && data.latestPurchaseRate >= 0 &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBatch(data) {
+      return isValidId(data.workspaceId) &&
+             isValidId(data.productId) &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100 &&
+             data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 &&
+             data.batchCode is string && data.batchCode.size() >= 1 && data.batchCode.size() <= 40 &&
+             data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 80 &&
+             data.purchaseRate is number && data.purchaseRate >= 0 &&
+             data.initialQty is int && data.initialQty > 0 && data.initialQty <= 100000000 &&
+             data.remainingQty is int && data.remainingQty >= 0 && data.remainingQty <= data.initialQty &&
+             data.purchaseDateMillis is int && data.purchaseDateMillis > 0 &&
+             data.status in ['ACTIVE', 'DEPLETED'] &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTransaction(data) {
+      return isValidId(data.workspaceId) &&
+             isValidId(data.productId) &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100 &&
+             data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 &&
+             data.type in ['STOCK_IN', 'STOCK_OUT'] &&
+             data.quantity is int && data.quantity > 0 && data.quantity <= 100000000 &&
+             data.effectiveUnitRate is number && data.effectiveUnitRate >= 0 &&
+             data.totalCost is number && data.totalCost >= 0 &&
+             data.sellingUnitRate is number && data.sellingUnitRate >= 0 &&
+             data.referenceNote is string && data.referenceNote.size() <= 200 &&
+             data.performedByUid is string && data.performedByUid.size() >= 1 && data.performedByUid.size() <= 128 &&
+             data.performedByName is string && data.performedByName.size() >= 1 && data.performedByName.size() <= 80 &&
+             data.batchAllocations is list && data.batchAllocations.size() <= 25 &&
+             (data.batchAllocations.size() == 0 || data.batchAllocations[0] is map) &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAlert(data) {
+      return isValidId(data.workspaceId) &&
+             isValidId(data.productId) &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100 &&
+             data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 &&
+             data.alertType in ['OUT_OF_STOCK', 'LOW_STOCK', 'RATE_SPIKE'] &&
+             data.severity in ['CRITICAL', 'WARNING', 'INFO'] &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 200 &&
+             data.currentQty is int && data.currentQty >= 0 &&
+             data.reorderLevel is int && data.reorderLevel >= 0 &&
+             data.status in ['ACTIVE', 'RESOLVED'] &&
+             isValidMemberUidsList(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() && isValidId(workspaceId) &&
+                    (request.auth.uid == workspaceId || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       workspaceId == request.auth.uid &&
+                       isValidWorkspace(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberUids == [request.auth.uid] &&
+                       incoming().memberRoles.keys().hasOnly([request.auth.uid]) &&
+                       incoming().memberRoles[request.auth.uid] == 'ADMIN' &&
+                       incoming().keys().hasAll(['ownerId', 'name', 'memberUids', 'memberRoles', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'memberUids', 'memberRoles', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       isValidWorkspace(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isWorkspaceAdmin(workspaceId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'memberUids', 'memberRoles', 'updatedAt'])) ||
+                         (hasValidPendingInvite(workspaceId) &&
+                          incoming().name == existing().name &&
+                          !(request.auth.uid in existing().memberUids) &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          incoming().memberRoles[request.auth.uid] == get(invitePathForCaller(workspaceId)).data.role &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberRoles', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+
+      // Subcollection: Members (RBAC directory)
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(memberUid) &&
+                      (request.auth.uid == memberUid || request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(memberUid) &&
+                         isValidMember(incoming()) &&
+                         incoming().workspaceId == workspaceId &&
+                         incoming().uid == memberUid &&
+                         incoming().keys().hasAll(['uid', 'workspaceId', 'displayName', 'email', 'role', 'status', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'workspaceId', 'displayName', 'email', 'role', 'status', 'memberUids', 'createdAt', 'updatedAt']) && (
+                           (workspaceId == request.auth.uid && memberUid == request.auth.uid && incoming().role == 'ADMIN') ||
+                           (memberUid == request.auth.uid && hasValidPendingInvite(workspaceId) && incoming().role == invitedRoleForCaller(workspaceId) && incoming().status == 'ACTIVE') ||
+                           isWorkspaceAdmin(workspaceId)
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(memberUid) &&
+                         isValidMember(incoming()) &&
+                         incoming().uid == existing().uid &&
+                         incoming().workspaceId == existing().workspaceId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isWorkspaceAdmin(workspaceId) &&
+                         !(memberUid == workspaceDoc(workspaceId).ownerId && incoming().role != 'ADMIN') &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'status', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(memberUid) &&
+                         isWorkspaceAdmin(workspaceId) &&
+                         memberUid != workspaceDoc(workspaceId).ownerId;
+      }
+
+      // Subcollection: Products
+      match /products/{productId} {
+        allow get: if isSignedIn() && isValidId(productId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(productId) &&
+                         isValidProduct(incoming()) &&
+                         incoming().workspaceId == workspaceId &&
+                         incoming().createdBy == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().keys().hasAll(['workspaceId', 'sku', 'name', 'category', 'unit', 'reorderLevel', 'totalQuantity', 'totalValue', 'latestPurchaseRate', 'createdBy', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['workspaceId', 'sku', 'name', 'category', 'unit', 'reorderLevel', 'totalQuantity', 'totalValue', 'latestPurchaseRate', 'createdBy', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isWorkspaceRoleIn(workspaceId, ['ADMIN', 'MANAGER']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(productId) &&
+                         isValidProduct(incoming()) &&
+                         incoming().workspaceId == existing().workspaceId &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt && (
+                           (isWorkspaceRoleIn(workspaceId, ['ADMIN', 'MANAGER']) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'unit', 'reorderLevel', 'totalQuantity', 'totalValue', 'latestPurchaseRate', 'memberUids', 'updatedAt'])) ||
+                           (isWorkspaceRoleIn(workspaceId, ['OPERATOR']) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['totalQuantity', 'totalValue', 'latestPurchaseRate', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(productId) &&
+                         isWorkspaceAdmin(workspaceId);
+      }
+
+      // Subcollection: FIFO Purchase Batches
+      match /batches/{batchId} {
+        allow get: if isSignedIn() && isValidId(batchId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(batchId) &&
+                         isValidBatch(incoming()) &&
+                         incoming().workspaceId == workspaceId &&
+                         incoming().createdBy == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().remainingQty == incoming().initialQty &&
+                         incoming().status == 'ACTIVE' &&
+                         incoming().keys().hasAll(['workspaceId', 'productId', 'productName', 'sku', 'batchCode', 'supplierName', 'purchaseRate', 'initialQty', 'remainingQty', 'purchaseDateMillis', 'status', 'createdBy', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['workspaceId', 'productId', 'productName', 'sku', 'batchCode', 'supplierName', 'purchaseRate', 'initialQty', 'remainingQty', 'purchaseDateMillis', 'status', 'createdBy', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         exists(/databases/$(database)/documents/workspaces/$(workspaceId)/products/$(incoming().productId)) &&
+                         isWorkspaceRoleIn(workspaceId, ['ADMIN', 'MANAGER', 'OPERATOR']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(batchId) &&
+                         isValidBatch(incoming()) &&
+                         incoming().workspaceId == existing().workspaceId &&
+                         incoming().productId == existing().productId &&
+                         incoming().initialQty == existing().initialQty &&
+                         incoming().purchaseRate == existing().purchaseRate &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         isWorkspaceRoleIn(workspaceId, ['ADMIN', 'MANAGER', 'OPERATOR']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['remainingQty', 'status', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(batchId) &&
+                         isWorkspaceAdmin(workspaceId);
+      }
+
+      // Subcollection: FIFO Transactions Ledger
+      match /transactions/{txId} {
+        allow get: if isSignedIn() && isValidId(txId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(txId) &&
+                         isValidTransaction(incoming()) &&
+                         incoming().workspaceId == workspaceId &&
+                         incoming().performedByUid == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().keys().hasAll(['workspaceId', 'productId', 'productName', 'sku', 'type', 'quantity', 'effectiveUnitRate', 'totalCost', 'sellingUnitRate', 'referenceNote', 'performedByUid', 'performedByName', 'batchAllocations', 'memberUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['workspaceId', 'productId', 'productName', 'sku', 'type', 'quantity', 'effectiveUnitRate', 'totalCost', 'sellingUnitRate', 'referenceNote', 'performedByUid', 'performedByName', 'batchAllocations', 'memberUids', 'createdAt']) &&
+                         isWorkspaceRoleIn(workspaceId, ['ADMIN', 'MANAGER', 'OPERATOR']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(txId) &&
+                         isValidTransaction(incoming()) &&
+                         incoming().workspaceId == existing().workspaceId &&
+                         incoming().productId == existing().productId &&
+                         incoming().type == existing().type &&
+                         incoming().quantity == existing().quantity &&
+                         incoming().effectiveUnitRate == existing().effectiveUnitRate &&
+                         incoming().totalCost == existing().totalCost &&
+                         incoming().performedByUid == existing().performedByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isWorkspaceAdmin(workspaceId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids']);
+
+        allow delete: if false;
+      }
+
+      // Subcollection: Real-Time Stock & Rate Alerts
+      match /alerts/{alertId} {
+        allow get: if isSignedIn() && isValidId(alertId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(alertId) &&
+                         isValidAlert(incoming()) &&
+                         incoming().workspaceId == workspaceId &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().keys().hasAll(['workspaceId', 'productId', 'productName', 'sku', 'alertType', 'severity', 'message', 'currentQty', 'reorderLevel', 'status', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['workspaceId', 'productId', 'productName', 'sku', 'alertType', 'severity', 'message', 'currentQty', 'reorderLevel', 'status', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isWorkspaceRoleIn(workspaceId, ['ADMIN', 'MANAGER', 'OPERATOR']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(alertId) &&
+                         isValidAlert(incoming()) &&
+                         incoming().workspaceId == existing().workspaceId &&
+                         incoming().productId == existing().productId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isWorkspaceRoleIn(workspaceId, ['ADMIN', 'MANAGER', 'OPERATOR']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['alertType', 'severity', 'message', 'currentQty', 'reorderLevel', 'status', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(alertId) &&
+                         isWorkspaceRoleIn(workspaceId, ['ADMIN', 'MANAGER']);
+      }
+    }
+
+    // --- INVITES COLLECTION ---
+    match /invites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        (hasEmailToken() && existing().invitedEmail == request.auth.token.email.lower()) ||
+        existing().invitedByUid == request.auth.uid ||
+        isWorkspaceAdmin(existing().workspaceId)
+      );
+
+      allow list: if isSignedIn() && (
+        (hasEmailToken() && resource.data.invitedEmail == request.auth.token.email.lower()) ||
+        resource.data.invitedByUid == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isValidInvite(incoming()) &&
+                       incoming().invitedByUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['workspaceId', 'workspaceName', 'invitedEmail', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['workspaceId', 'workspaceName', 'invitedEmail', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt']) &&
+                       isWorkspaceAdmin(incoming().workspaceId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isValidInvite(incoming()) &&
+                       incoming().workspaceId == existing().workspaceId &&
+                       incoming().invitedEmail == existing().invitedEmail &&
+                       incoming().invitedByUid == existing().invitedByUid &&
+                       incoming().createdAt == existing().createdAt && (
+                         (hasEmailToken() &&
+                          existing().invitedEmail == request.auth.token.email.lower() &&
+                          existing().status == 'PENDING' &&
+                          incoming().status == 'ACCEPTED' &&
+                          incoming().role == existing().role &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (isWorkspaceAdmin(existing().workspaceId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'role', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isWorkspaceAdmin(existing().workspaceId);
+    }
+  }
+}

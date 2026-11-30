@@ -1,0 +1,6 @@
+{
+  "name": "StockFlow FIFO",
+  "description": "Real-time FIFO inventory management system with batch purchase rate and quantity tracking, stock alerts, dashboard reporting, and role-based user access control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
